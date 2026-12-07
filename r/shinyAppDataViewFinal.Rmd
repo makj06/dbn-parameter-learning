@@ -1,0 +1,270 @@
+---
+title: "Shiny app"
+author: "Jan Makyda"
+date: "2026-05-05"
+output: html_document
+---
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+knitr::opts_knit$set(
+ root.dir = "G:/Můj disk/Diplomka/Final_data/R scripts/FinalniOdevzdani/data"
+)
+```
+
+## Load Libraries
+```{r}
+library(shiny)
+library(jsonlite)
+library(ggplot2)
+library(caret)
+```
+
+## Load data
+```{r}
+data1 <- read.csv("vlna_1/data.csv", stringsAsFactors = FALSE, check.names = FALSE)
+data2 <- read.csv("vlna_2/data.csv", stringsAsFactors = FALSE, check.names = FALSE)
+data3 <- read.csv("vlna_3/data.csv", stringsAsFactors = FALSE, check.names = FALSE)
+data5 <- read.csv("vlna_5/data.csv", stringsAsFactors = FALSE, check.names = FALSE)
+data6 <- read.csv("vlna_6/data.csv", stringsAsFactors = FALSE, check.names = FALSE)
+data7 <- read.csv("vlna_7/data.csv", stringsAsFactors = FALSE, check.names = FALSE)
+data8 <- read.csv("vlna_8/data.csv", stringsAsFactors = FALSE, check.names = FALSE)
+dataMerged1_2 <- read.csv("merged/vlna_12/data.csv", stringsAsFactors = FALSE, check.names = FALSE)
+dataMerged3_5 <- read.csv("merged/vlna_35/data.csv", stringsAsFactors = FALSE, check.names = FALSE)
+dataMerged6_7 <- read.csv("merged/vlna_67/data.csv", stringsAsFactors = FALSE, check.names = FALSE)
+
+metadata1 <- jsonlite::fromJSON("vlna_1/metadata.json", simplifyVector = FALSE)
+metadata2 <- jsonlite::fromJSON("vlna_2/metadata.json", simplifyVector = FALSE)
+metadata3 <- jsonlite::fromJSON("vlna_3/metadata.json", simplifyVector = FALSE)
+metadata5 <- jsonlite::fromJSON("vlna_5/metadata.json", simplifyVector = FALSE)
+metadata6 <- jsonlite::fromJSON("vlna_6/metadata.json", simplifyVector = FALSE)
+metadata7 <- jsonlite::fromJSON("vlna_7/metadata.json", simplifyVector = FALSE)
+metadata8 <- jsonlite::fromJSON("vlna_8/metadata.json", simplifyVector = FALSE)
+metadatMerged1_2 <- jsonlite::fromJSON("merged/vlna_12/metadata.json", simplifyVector = FALSE)
+metadatMerged3_5 <- jsonlite::fromJSON("merged/vlna_35/metadata.json", simplifyVector = FALSE)
+metadatMerged6_7 <- jsonlite::fromJSON("merged/vlna_67/metadata.json", simplifyVector = FALSE)
+
+#Jen lidi přes všechny vlny
+spolecne_id <- Reduce(intersect, list(
+  data1$ID,
+  data2$ID,
+  data3$ID,
+  data5$ID,
+  data6$ID,
+  data7$ID,
+  data8$ID
+))
+
+data1 <- data1[data1$ID %in% spolecne_id,]
+data2 <- data2[data2$ID %in% spolecne_id,]
+data3 <- data3[data3$ID %in% spolecne_id,]
+data5 <- data5[data5$ID %in% spolecne_id,]
+data6 <- data6[data6$ID %in% spolecne_id,]
+data7 <- data7[data7$ID %in% spolecne_id,]
+data8 <- data8[data8$ID %in% spolecne_id,]
+
+#Jen lidi přes všechny vlny
+spolecne_id <- Reduce(intersect, list(
+  dataMerged1_2$ID,
+  dataMerged3_5$ID,
+  dataMerged6_7$ID
+  ))
+
+dataMerged1_2 <- dataMerged1_2[dataMerged1_2$ID %in% spolecne_id,]
+dataMerged3_5 <- dataMerged3_5[dataMerged3_5$ID %in% spolecne_id,]
+dataMerged6_7 <- dataMerged6_7[dataMerged6_7$ID %in% spolecne_id,]
+
+```
+
+## Map metadata and data
+```{r}
+vlnaMap <- list(
+  "Vlna1" = list(data = data1, metadata = metadata1),
+  "Vlna2" = list(data = data2, metadata = metadata2),
+  "Vlna3" = list(data = data3, metadata = metadata3),
+  "Vlna5" = list(data = data5, metadata = metadata5),
+  "Vlna6" = list(data = data6, metadata = metadata6),
+  "Vlna7" = list(data = data7, metadata = metadata7),
+  "Vlna8" = list(data = data8, metadata = metadata8),
+  "Merged1_2" = list(data = dataMerged1_2, metadata = metadatMerged1_2),
+  "Merged3_5" = list(data = dataMerged3_5, metadata = metadatMerged3_5),
+  "Merged6_7" = list(data = dataMerged6_7, metadata = metadatMerged6_7)
+)
+```
+
+# Variable reductions
+## Check NA variable variance
+```{R}
+na_share1 <- sort(colMeans(is.na(data1)), decreasing = TRUE)
+na_share2 <- sort(colMeans(is.na(data2)), decreasing = TRUE)
+na_share3 <- sort(colMeans(is.na(data3)), decreasing = TRUE)
+na_share5 <- sort(colMeans(is.na(data5)), decreasing = TRUE)
+na_share6 <- sort(colMeans(is.na(data6)), decreasing = TRUE)
+na_share7 <- sort(colMeans(is.na(data7)), decreasing = TRUE)
+na_share8 <- sort(colMeans(is.na(data8)), decreasing = TRUE)
+```
+
+```{R}
+hist(na_share1,breaks = 20,  main = "Podíl chybějících hodnot vlna1",  xlab = "Podíl NA")
+hist(na_share2,breaks = 20,  main = "Podíl chybějících hodnot vlna2",  xlab = "Podíl NA")
+hist(na_share3,breaks = 20,  main = "Podíl chybějících hodnot vlna3",  xlab = "Podíl NA")
+hist(na_share5,breaks = 20,  main = "Podíl chybějících hodnot vlna5",  xlab = "Podíl NA")
+hist(na_share6,breaks = 20,  main = "Podíl chybějících hodnot vlna6",  xlab = "Podíl NA")
+hist(na_share7,breaks = 20,  main = "Podíl chybějících hodnot vlna7",  xlab = "Podíl NA")
+hist(na_share8,breaks = 20,  main = "Podíl chybějících hodnot vlna8",  xlab = "Podíl NA")
+```
+
+### Variables for removal
+```{R}
+remove1 <- na_share1[na_share1 > 0.35]
+remove2 <- na_share2[na_share2 > 0.35]
+remove3 <- na_share3[na_share3 > 0.35]
+remove5 <- na_share5[na_share5 > 0.35]
+remove6 <- na_share6[na_share6 > 0.35]
+remove7 <- na_share7[na_share7 > 0.35]
+remove8 <- na_share8[na_share8 > 0.35]
+
+message("Vlna1")
+remove1
+message("Vlna2")
+remove2
+message("Vlna3")
+remove3
+message("Vlna5")
+remove5
+message("Vlna6")
+remove6
+message("Vlna7")
+remove7
+message("Vlna8")
+remove8
+
+remove_all <- c(remove1,remove2,remove3,remove5,remove6,remove7,remove8)
+remove_all <- remove_all[!duplicated(names(remove_all))]
+message("ALL")
+remove_all
+```
+
+## Check variance
+```{R}
+nzv1 <- caret::nearZeroVar(data1,saveMetrics = TRUE)
+nzv2 <- caret::nearZeroVar(data2,saveMetrics = TRUE)
+nzv3 <- caret::nearZeroVar(data3,saveMetrics = TRUE)
+nzv5 <- caret::nearZeroVar(data5,saveMetrics = TRUE)
+nzv6 <- caret::nearZeroVar(data6,saveMetrics = TRUE)
+nzv7 <- caret::nearZeroVar(data7,saveMetrics = TRUE)
+nzv8 <- caret::nearZeroVar(data8,saveMetrics = TRUE)
+
+nzv1[nzv1$nzv == TRUE, ]
+nzv2[nzv2$nzv == TRUE, ]
+nzv3[nzv3$nzv == TRUE, ]
+nzv5[nzv5$nzv == TRUE, ]
+nzv6[nzv6$nzv == TRUE, ]
+nzv7[nzv7$nzv == TRUE, ]
+nzv8[nzv8$nzv == TRUE, ]
+```
+
+
+# Shiny application
+## User interface
+```{r}
+ui <- fluidPage(
+  titlePanel("Dotazníkové data"),
+  sidebarLayout(
+    sidebarPanel(
+      selectInput(inputId = "vlna", label ="Výběr vlny", choices = c(names(vlnaMap))),
+      selectInput(inputId = "metadata", label ="Výběr proměnné", choices = NULL),
+      
+      h4("Metadata proměnné"),
+      verbatimTextOutput("metadataText")
+    ),
+    mainPanel(
+      tabsetPanel(
+        tabPanel("Frekvence dat", DT::DTOutput("frequencyTable"), height = "600px"),
+        )))
+)
+
+```
+
+## Backend
+```{r}
+server <- function(input, output, session) {
+  
+  observeEvent(input$vlna, {
+  selectedMetadata <- vlnaMap[[input$vlna]]$metadata$columns
+  newChoices <- names(selectedMetadata)
+
+  currentSelection <- isolate(input$metadata)
+  
+  selectedVal <- if (!is.null(currentSelection) && currentSelection %in% newChoices) {
+    currentSelection
+  } else {
+    NULL 
+  }
+  
+  updateSelectInput(
+    session,
+    inputId = "metadata",
+    choices = newChoices,
+    selected = selectedVal
+  )
+}, ignoreInit = FALSE)
+  
+  
+   output$metadataText <- renderText({
+    req(input$vlna, input$metadata)
+    
+    selectedMetadata <- vlnaMap[[input$vlna]]$metadata$columns
+    selectedVariable <- selectedMetadata[[input$metadata]]
+    
+    hodnoty <- unlist(selectedVariable$classes)
+    
+    classes_text <- if (!is.null(hodnoty)) {paste0(seq_along(hodnoty) - 1," = ",hodnoty, collapse = "\n")} else {""}
+    
+    paste0(
+      "Název proměnné: ", input$metadata, "\n",
+      "Popis: ", selectedVariable$description, "\n",
+      "Ordinální: ", selectedVariable$ordinal, "\n\n",
+      "Hodnoty:\n",
+      classes_text
+    )
+  })
+   
+  output$frequencyTable <- renderDataTable({
+    req(input$vlna, input$metadata)
+    
+    selectedData <- vlnaMap[[input$vlna]]$data
+    selectedMetadata <- vlnaMap[[input$vlna]]$metadata$columns
+    selectedVariable <- selectedMetadata[[input$metadata]]
+    
+    labels <- if (!is.null(selectedVariable$classes)) {
+      unlist(selectedVariable$classes) 
+      }
+    
+    freqTable <- as.data.frame(table(selectedData[[input$metadata]], useNA = "ifany"), stringsAsFactors = FALSE)
+    names(freqTable) <- c("Kód", "Četnost")
+    
+    if (!is.null(labels)) {
+      freqTable$Hodnota <- ifelse(is.na(as.numeric(freqTable$Kód)), "Chybějící hodnota(NA)", labels[as.numeric(freqTable$Kód) + 1])
+    } else {
+      freqTable$Hodnota <- ifelse(is.na(freqTable$Kód),"NA", freqTable$Kód)
+    }
+    
+    freqTable$`Relativní četnost` <- paste0(round(freqTable$Četnost / sum(freqTable$Četnost) * 100, 1)," %")
+    
+    freqTable <- freqTable[, c("Kód", "Hodnota", "Četnost", "Relativní četnost")]
+    
+ DT::datatable(
+  freqTable,
+  rownames = FALSE,
+  options = list(
+    pageLength = 20,
+    autoWidth = TRUE
+  ))
+})
+  
+}
+
+shinyApp(ui, server)
+```
+

@@ -1,0 +1,285 @@
+---
+title: "Predzpracovani dat"
+author: "Jan Makyda"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+
+knitr::opts_chunk$set(
+  echo    = TRUE
+)
+
+knitr::opts_knit$set(
+  root.dir = "G:/Můj disk/Diplomka/Final_data/R scripts/FinalniOdevzdani/data"
+)
+
+```
+
+## Setup
+```{r}
+# install.packages("dplyr")
+# install.packages("corrplot")
+# install.packages("Hmisc")
+# install.packages("knitr")
+# install.packages("rcompanion")
+```
+
+```{r}
+library(dplyr)
+library(corrplot)
+library(Hmisc)
+library(knitr)
+library(rcompanion)
+```
+
+```{R}
+data_vlna_merged12 <- read.csv("merged/vlna_12/data.csv", stringsAsFactors = FALSE)
+data_vlna_merged35 <- read.csv("merged/vlna_35/data.csv", stringsAsFactors = FALSE)
+data_vlna_merged67 <- read.csv("merged/vlna_67/data.csv", stringsAsFactors = FALSE)
+
+common_ids_merged <- Reduce(intersect, list(
+  data_vlna_merged12$ID,
+  data_vlna_merged35$ID,
+  data_vlna_merged67$ID
+))
+
+data_vlna_merged12 <- data_vlna_merged12[data_vlna_merged12$ID %in% common_ids_merged,]
+data_vlna_merged35 <- data_vlna_merged35[data_vlna_merged35$ID %in% common_ids_merged,]
+data_vlna_merged67 <- data_vlna_merged67[data_vlna_merged67$ID %in% common_ids_merged,]
+```
+
+## Spearman correlation function
+```{R}
+calculate_spearman <- function(data, wave, variables, targets) {
+
+  data_ordinal <- data[
+    , setdiff(names(data), variables),
+    drop = FALSE
+  ]
+
+  cor_results <- rcorr(
+    as.matrix(data_ordinal),
+    type = "spearman"
+  )
+
+  selected_variables <- list()
+  cor_tables <- list()
+
+  for (target in targets) {
+
+    cor_df <- data.frame(
+      variable = colnames(cor_results$r),
+      correlation = cor_results$r[target, ],
+      p_value = cor_results$P[target, ],
+      n = cor_results$n[target, ]
+    )
+
+    cor_df <- cor_df %>%
+      filter(variable != target) %>%
+      mutate(
+        abs_correlation = abs(correlation)
+      ) %>%
+      arrange(desc(abs_correlation))
+
+    cor_tables[[target]] <- cor_df
+
+    selected_variables[[target]] <- cor_df %>%
+      filter(
+        !is.na(p_value),
+        p_value < 0.05,
+        !variable %in% targets
+      ) %>%
+      pull(variable)
+
+    print(
+      cor_df %>%
+        mutate(
+          correlation = round(correlation, 4),
+          abs_correlation = round(abs_correlation, 4),
+          p_value = sprintf("%.4f", p_value)
+        ) %>%
+        select(
+          variable,
+          correlation,
+          p_value,
+          n,
+          abs_correlation
+        ) %>%
+        filter(
+          !is.na(p_value),
+          p_value < 0.05
+        ) %>%
+        knitr::kable(
+          row.names = FALSE,
+          col.names = c(
+            "Proměnná",
+            "Korelace",
+            "p-hodnota",
+            "N",
+            "|Korelace|"
+          ),
+          caption = paste(
+            "Spearmanova korelace k",
+            target,
+            wave
+          )
+        )
+    )
+  }
+
+  selected_Cor <- unique(unlist(selected_variables))
+
+  return(list(
+    selected = selected_Cor,
+    selected_variables = selected_variables,
+    tables = cor_tables
+  ))
+}
+
+```
+
+```{R}
+variables <- c("ID", "IDE_2", "IDE_8", "NUTS3", "NUTS2", "R5", "R5_open", "B6a", "B9a", "B10a", "ISCOa", "odvetvi_zamestnani", "B6b", "B9b", "B10b", "B12", "ISCOb", "IDE_5bB", "B33", "B21", "B21_open1", "B21_open2", "party_id_1", "party_id_2", "party_id_2_jine", "turnout", "choice", "choice_jina", "choice_all", "aff_par_nesymp", "R5_2", "R5_2_open", "B7a")
+
+targets <- c("conspir_a", "conspir_b", "conspir_c", "conspir_d")
+
+cor_v12 <- calculate_spearman(data_vlna_merged12, "vlna 1,2", variables, targets)
+cor_v35 <- calculate_spearman(data_vlna_merged35, "vlna 3,5", variables, targets)
+cor_v67 <- calculate_spearman(data_vlna_merged67, "vlna 6,7", variables, targets)
+
+selected_Cor_v12 <- cor_v12$selected
+selected_Cor_v35 <- cor_v35$selected
+selected_Cor_v67 <- cor_v67$selected
+```
+
+## Crammer V function
+```{R}
+calculate_cramer <- function(data, wave, variables, targets) {
+  selected_variables_cramer <- list()
+
+  cramer_tables <- list()
+
+  for (target in targets) {
+
+    data_nominal <- data[
+      , intersect(c(variables, target), names(data)),
+      drop = FALSE
+    ]
+
+    data_nominal$ID <- NULL
+
+    cramer_results <- lapply(
+      setdiff(names(data_nominal), target),
+      function(var) {
+
+        pair_data <- data_nominal[
+          complete.cases(data_nominal[, c(var, target)]),
+          c(var, target),
+          drop = FALSE
+        ]
+
+        x <- droplevels(as.factor(pair_data[[var]]))
+        y <- droplevels(as.factor(pair_data[[target]]))
+
+        if (
+          length(unique(x)) < 2 ||
+          length(unique(y)) < 2
+        ) {
+          return(NULL)
+        }
+
+        tab <- table(x, y)
+
+        v <- cramerV(
+          tab,
+          bias.correct = TRUE
+        )
+
+        test <- chisq.test(tab)
+      
+        data.frame(
+          variable = var,
+          cramer_v = v,
+          p_value = test$p.value,
+          n = nrow(pair_data)
+        )
+      }
+    ) %>%
+      bind_rows() %>%
+      arrange(desc(cramer_v))
+
+    cramer_tables[[target]] <- cramer_results
+
+    selected_variables_cramer[[target]] <- cramer_results %>%
+      filter(
+        !is.na(p_value),
+        p_value < 0.05
+      ) %>%
+      pull(variable)
+
+    print(
+      cramer_results %>%
+        mutate(
+          cramer_v = round(cramer_v, 4),
+          p_value = sprintf("%.4f", p_value)
+        ) %>%
+        select(
+          variable,
+          cramer_v,
+          p_value,
+          n
+        ) %>%
+        filter(
+          !is.na(p_value),
+          p_value < 0.05
+        ) %>%
+        knitr::kable(
+          row.names = FALSE,
+          col.names = c(
+            "Proměnná",
+            "Cramérovo V",
+            "p-hodnota",
+            "N"
+          ),
+          caption = paste(
+            "Výsledky Cramérova V pro",
+            target,
+            wave
+          )
+        )
+    )
+  }
+
+  selected_Cramer <- unique(unlist(selected_variables_cramer))
+
+  return(list(
+    selected = selected_Cramer,
+    selected_variables = selected_variables_cramer,
+    tables = cramer_tables
+  ))
+}
+```
+
+```{R}
+cramer_v12 <- calculate_cramer(data_vlna_merged12, "vlna 1,2", variables, targets)
+cramer_v35 <- calculate_cramer(data_vlna_merged35, "vlna 3,5", variables, targets)
+cramer_v67 <- calculate_cramer(data_vlna_merged67, "vlna 6,7", variables, targets)
+
+selected_Cramer_v12 <- cramer_v12$selected
+selected_Cramer_v35 <- cramer_v35$selected
+selected_Cramer_v67 <- cramer_v67$selected
+```
+
+
+## Final variable selection
+```{R}
+selected_all <- unique(c(
+  selected_Cor_v12, selected_Cramer_v12,
+  selected_Cor_v35, selected_Cramer_v35,
+  selected_Cor_v67, selected_Cramer_v67,
+  "conspir_a", "conspir_b", "conspir_c", "conspir_d"
+))
+
+toString(selected_all)
+```

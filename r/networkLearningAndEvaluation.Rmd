@@ -1,0 +1,2563 @@
+---
+title: "UceniSite"
+author: "Jan Makyda"
+date: "2026-09-16"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+
+knitr::opts_chunk$set(
+  echo    = TRUE
+)
+
+knitr::opts_knit$set(
+ root.dir = "G:/Můj disk/Diplomka/Final_data/R scripts/FinalniOdevzdani/data"
+)
+```
+
+```{r}
+#Data manipulation
+library(dplyr)
+library(purrr)
+
+# Bayesanian network learning
+library(bnlearn)
+library(visNetwork)
+
+# Visualization
+library(ggplot2)
+library(qgraph)
+
+```
+
+# Loading data
+```{R}
+data_vlna_merged12 <- read.csv("merged/vlna_12/data.csv", stringsAsFactors = FALSE)
+data_vlna_merged35 <- read.csv("merged/vlna_35/data.csv", stringsAsFactors = FALSE)
+data_vlna_merged67 <- read.csv("merged/vlna_67/data.csv", stringsAsFactors = FALSE)
+
+
+common_ids_merged <- Reduce(intersect, list(
+  data_vlna_merged12$ID,
+  data_vlna_merged35$ID,
+  data_vlna_merged67$ID
+))
+
+
+data_vlna_merged12 <- data_vlna_merged12[data_vlna_merged12$ID %in% common_ids_merged,]
+data_vlna_merged35 <- data_vlna_merged35[data_vlna_merged35$ID %in% common_ids_merged,]
+data_vlna_merged67 <- data_vlna_merged67[data_vlna_merged67$ID %in% common_ids_merged,]
+```
+
+```{R}
+selected_variables_cor <- c("pol_trust_1", "aff_par_4", "fear_2", "pol_trust_2", "issue_aff_4", "anger_3", "aff_par_3", "issue_pol_4", "pol_trust_8", "aff_par_2", "aff_par_5", "issue_aff_3", "issue_pol_5", "anger_2", "econ_ret", "issue_pol_2", "pol_trust_4", "ref_att_2", "fear_3", "mig_att_1", "aff_par_6", "ref_att_1", "issue_aff_7", "pol_trust_5", "issue_aff_8", "ref_att_3", "anger_1", "pol_trust_3", "aff_par_9", "ref_att_4", "anger_4", "aff_par_1", "mig_att_2", "ref_att_6", "ref_att_5", "fear_4", "pol_trust_7", "aff_par_7", "sub_inc", "leg_dem", "sat_dem", "fear_1", "mig_att_3", "fin_hshld", "issue_pol_1", "pol_trust_9", "left_right", "t_VEK_6", "issue_aff_2", "issue_aff_6", "issue_sal_2", "gen_trust", "pol_trust_6", "issue_aff_5", "welf_chav", "B32", "VZD", "issue_pol_6", "issue_sal_4", "B30", "issue_aff_1", "issue_sal_6", "anx_2", "anger_5", "issue_sal_7", "pol_interest", "issue_pol_3", "resil_4", "resil_6", "issue_sal_3", "anx_3", "avoid_1", "anx_4", "B4", "avoid_2", "issue_sal_1", "fear_5", "anx_1", "issue_sal_5", "IDE_19", "avoid_3", "resil_3", "resil_1", "aff_par_8", "Q_11", "aff_par_nesymp", "B33", "IDE_8", "B12", "turnout", "party_id_1", "aff_par_11", "aff_par_10", "issue_pol_8", "Q_10", "resil_2", "resil_5", "issue_pol_7", "B21","issue_sal_8", "int_turnout", "int_choice", "VSO", "conspir_a", "conspir_b", "conspir_c", "conspir_d")
+
+data_vlna_merged12_vybrane <- data_vlna_merged12 %>% select(any_of(selected_variables_cor))
+data_vlna_merged35_vybrane <- data_vlna_merged35 %>% select(any_of(selected_variables_cor))
+data_vlna_merged67_vybrane <- data_vlna_merged67 %>% select(any_of(selected_variables_cor))
+```
+
+```{R}
+vlny_list <- list(
+  data_vlna_merged12_vybrane,
+  data_vlna_merged35_vybrane,
+  data_vlna_merged67_vybrane
+)
+
+min_rows <- min(map_int(vlny_list, nrow))
+
+dataset_t1_t2_t3 <- imap(vlny_list, function(df, i) {
+
+  df %>%
+    slice_head(n = min_rows) %>%
+    rename_with(~ paste0(.x, "_t", i-1))
+
+}) %>%
+  bind_cols()
+```
+
+## DBN structure learning
+```{R}
+df_model <- dataset_t1_t2_t3 %>%
+  mutate(across(everything(), as.factor))
+
+vars_t0 <- grep("_t0$", names(df_model), value = TRUE)
+vars_t1 <- grep("_t1$", names(df_model), value = TRUE)
+vars_t2 <- grep("_t2$", names(df_model), value = TRUE)
+
+bl_time <- tiers2blacklist(list(vars_t0,vars_t1 ))
+bl_time2 <- tiers2blacklist(list(vars_t0,vars_t2 ))
+bl_time3 <- tiers2blacklist(list(vars_t1,vars_t2))
+bl_time4 <- tiers2blacklist(list(vars_t2,vars_t0))
+
+bl_t1 <- set2blacklist(vars_t1)
+bl_t2 <- set2blacklist(vars_t2)
+
+blacklist <- rbind(bl_time,bl_time2, bl_time3,bl_time4, bl_t1, bl_t2)
+blacklist <- unique(blacklist)
+
+start_time <- Sys.time()
+set.seed(123)
+
+dag_sem <- structural.em(
+    x = df_model,
+    maximize = "hc",
+    maximize.args = list(
+      blacklist = blacklist,
+      score = "bic",
+      k = 0.7 * log(nrow(df_model)) / 2
+    ),
+    fit = "bayes",
+    impute = "bayes-lw",
+    max.iter = 5,
+    return.all = FALSE,
+    debug = FALSE
+  )
+
+print(Sys.time() - start_time)
+```
+
+## Interactive subgraph t0 visualization
+```{R}
+
+selected_nodes <- intersect(vars_t0,nodes(dag_sem))
+arcs_df <- as.data.frame(arcs(dag_sem))
+
+edges <- arcs_df %>%
+  filter(
+    from %in% selected_nodes,
+    to %in% selected_nodes
+  ) %>%
+  mutate(id = row_number())
+
+nodes <- data.frame(
+  id = selected_nodes,
+  label = selected_nodes,
+  title = selected_nodes,
+  stringsAsFactors = FALSE
+)
+
+
+js_select <- "
+
+function(params) {
+
+  if (!params.nodes || params.nodes.length === 0) {
+    return;
+  }
+
+  var network = this;
+  var selectedNode = params.nodes[0];
+
+  var allNodes = network.body.data.nodes.get();
+  var allEdges = network.body.data.edges.get();
+
+  var parentIds = allEdges
+    .filter(function(edge) {
+      return edge.to === selectedNode;
+    })
+    .map(function(edge) {
+      return edge.from;
+    });
+
+
+  var childIds = allEdges
+    .filter(function(edge) {
+      return edge.from === selectedNode;
+    })
+    .map(function(edge) {
+      return edge.to;
+    });
+
+
+  var coParentIds = allEdges
+    .filter(function(edge) {
+      return childIds.includes(edge.to) &&
+             edge.from !== selectedNode;
+    })
+    .map(function(edge) {
+      return edge.from;
+    });
+
+  var nodeUpdates = allNodes.map(function(node) {
+
+    var isSelected = node.id === selectedNode;
+    var isParent = parentIds.includes(node.id);
+    var isChild = childIds.includes(node.id);
+    var isCoParent = coParentIds.includes(node.id);
+
+    var background = '#FFFFFF';
+    var border = '#FFFFFF';
+    var fontColor = '#BBBBBB';
+
+    if (isSelected) {
+
+      background = '#D6EAF8';
+      border = '#2471A3';
+      fontColor = '#0066CC';
+
+    } else if (isParent && isChild) {
+
+      background = '#E8DAEF';
+      border = '#8E44AD';
+      fontColor = '#6C3483';
+
+    } else if (isParent) {
+
+      background = '#D5F5E3';
+      border = '#239B56';
+      fontColor = '#196F3D';
+
+    } else if (isChild) {
+
+      background = '#FDEBD0';
+      border = '#E67E22';
+      fontColor = '#AF601A';
+
+    } else if (isCoParent) {
+
+      background = '#E8DAEF';
+      border = '#8E44AD';
+      fontColor = '#6C3483';
+
+    }
+
+    return {
+
+      id: node.id,
+
+      color: {
+        background: background,
+        border: border,
+        highlight: {
+          background: background,
+          border: border
+        }
+      },
+
+      font: {
+        color: fontColor,
+        size: 18,
+        bold: isSelected
+      },
+
+      borderWidth: isSelected ? 3 : 2
+
+    };
+
+  });
+
+  network.body.data.nodes.update(nodeUpdates);
+
+  var edgeUpdates = allEdges.map(function(edge) {
+
+    var color = '#EEEEEE';
+    var width = 1;
+
+    if (edge.to === selectedNode) {
+
+      // Rodič -> vybraný uzel
+      color = '#239B56';
+      width = 4;
+
+    } else if (edge.from === selectedNode) {
+
+      // Vybraný uzel -> potomek
+      color = '#E67E22';
+      width = 4;
+
+    } else if (
+      coParentIds.includes(edge.from) &&
+      childIds.includes(edge.to)
+    ) {
+
+      // Spolurodič -> potomek
+      color = '#8E44AD';
+      width = 3;
+
+    }
+
+    return {
+
+      id: edge.id,
+
+      color: {
+        color: color,
+        highlight: color,
+        inherit: false
+      },
+
+      width: width
+
+    };
+
+  });
+
+  network.body.data.edges.update(edgeUpdates);
+
+}
+
+"
+
+js_deselect <- "
+
+function(params) {
+
+  var network = this;
+
+  var nodeUpdates = network.body.data.nodes.get()
+    .map(function(node) {
+
+      return {
+
+        id: node.id,
+
+        color: {
+
+          background: '#D6EAF8',
+          border: '#2471A3',
+
+          highlight: {
+            background: '#AED6F1',
+            border: '#154360'
+          }
+
+        },
+
+        font: {
+          color: '#000000',
+          size: 18,
+          bold: false
+        },
+
+        borderWidth: 2
+
+      };
+
+    });
+
+  network.body.data.nodes.update(nodeUpdates);
+
+  var edgeUpdates = network.body.data.edges.get()
+    .map(function(edge) {
+
+      return {
+
+        id: edge.id,
+
+        color: {
+          color: '#AAAAAA',
+          highlight: '#0066CC',
+          inherit: false
+        },
+
+        width: 1
+
+      };
+
+    });
+
+  network.body.data.edges.update(edgeUpdates);
+
+}
+
+"
+
+p_interactive <- visNetwork(
+
+  nodes,
+  edges,
+
+  width = "100%",
+  height = "950px",
+
+  main = "Bayesovská síť - t0"
+
+) %>%
+
+  visNodes(
+  
+    shape = "ellipse",
+  
+    borderWidth = 2,
+  
+    color = list(
+  
+      background = "#D6EAF8",
+      border = "#2471A3",
+  
+      highlight = list(
+        background = "#AED6F1",
+        border = "#154360"
+      )
+  
+    ),
+  
+    font = list(
+      size = 18,
+      color = "#000000"
+    ),
+  
+    margin = list(
+      top = 12,
+      right = 20,
+      bottom = 12,
+      left = 20
+    )
+  
+  ) %>%
+
+
+  visEdges(
+
+    arrows = list(
+      to = list(
+        enabled = TRUE,
+        scaleFactor = 0.5
+      )
+    ),
+
+    color = list(
+      color = "#AAAAAA",
+      highlight = "#0066CC",
+      inherit = FALSE
+    ),
+
+    width = 1,
+    smooth = FALSE
+
+  ) %>%
+
+  visPhysics(
+
+    enabled = TRUE,
+
+    solver = "forceAtlas2Based",
+
+    forceAtlas2Based = list(
+      gravitationalConstant = -300,
+      centralGravity = 0.0005,
+      springLength = 500,
+      springConstant = 0.01,
+      damping = 0.5,
+      avoidOverlap = 1
+
+    ),
+
+    stabilization = list(
+      enabled = TRUE,
+      iterations = 3000,
+      updateInterval = 100
+    )
+
+  ) %>%
+
+
+  visInteraction(
+
+    dragNodes = TRUE,
+    dragView = TRUE,
+    zoomView = TRUE,
+
+    navigationButtons = FALSE,
+    multiselect = FALSE
+
+  ) %>%
+
+  visOptions(
+    nodesIdSelection = FALSE
+  ) %>%
+
+  visEvents(
+
+    stabilized = "
+      function(params) {
+        this.setOptions({
+          physics: {
+            enabled: false
+          }
+        });
+      }
+    ",
+
+    selectNode = js_select,
+    deselectNode = js_deselect
+
+  )
+
+p_interactive
+
+visSave(
+  p_interactive,
+  file = "merged/subgraph_t0_alpha0,7.html",
+  selfcontained = TRUE
+)
+```
+
+## Static subgraph t0 visualization
+```{R}
+library(bnlearn)
+library(qgraph)
+library(igraph)
+
+vars_t0 <- grep("_t0$",  bnlearn::nodes(dag_sem), value = TRUE)
+dag_t0 <-  bnlearn::subgraph(dag_sem, nodes = vars_t0)
+
+adj <-  bnlearn::amat(dag_t0)
+
+adjacency_matrix <- adj     
+learned_dag      <- dag_t0
+
+# Targets and Marcov blanket
+node_names   <- rownames(adjacency_matrix)
+target_nodes <- c("conspir_a_t0", "conspir_b_t0", "conspir_c_t0", "conspir_d_t0")
+
+stopifnot(
+  identical(rownames(adjacency_matrix), colnames(adjacency_matrix)),
+  all(target_nodes %in% node_names),
+  all(target_nodes %in% bnlearn::nodes(learned_dag))
+)
+
+markov_blanket_nodes <- c(
+  target_nodes,
+  unlist(lapply(target_nodes, bnlearn::mb, x = learned_dag))
+)
+is_in_markov_blanket <- node_names %in% markov_blanket_nodes
+
+node_role <- ifelse(
+  node_names %in% target_nodes, "target",
+  ifelse(is_in_markov_blanket, "blanket", "outside")
+)
+
+# Nodes and edges visualization
+node_fill_colors   <- c(target = "#D6EAF8", blanket = "#FCF3CF", outside = "#F7F7F7")
+node_border_colors <- c(target = "#2471A3", blanket = "#B7950B", outside = "#AAAAAA")
+
+node_labels <- sub("_t0$", "", node_names)
+
+width_multiplier_by_role <- c(target = 1,   blanket = 1, outside = 0.85)
+width_bonus_by_role      <- c(target = 1.5, blanket = 0, outside = 0)
+
+node_width <- (pmax(8, nchar(node_labels) * 1.05) + width_bonus_by_role[node_role]) *
+  width_multiplier_by_role[node_role]
+node_height <- c(target = 5.5, blanket = 4.3, outside = 3.7)[node_role]
+
+is_edge_inside_blanket <- (is_in_markov_blanket %o% is_in_markov_blanket)[adjacency_matrix != 0]
+
+# Fruchterman-Reingold layout - bruteforce
+set.seed(1)
+node_layout <- igraph::layout_with_fr(
+  igraph::graph_from_adjacency_matrix(adjacency_matrix != 0, mode = "directed"),
+  niter = 3000
+)
+
+node_layout <- apply(node_layout, 2, function(x) 2 * (x - min(x)) / diff(range(x)) - 1)
+
+ellipse_semi_axis_x <- outer(node_width  * 0.0058 * 1.15, node_width  * 0.0058 * 1.15, "+")
+ellipse_semi_axis_y <- outer(node_height * 0.0092 * 1.15, node_height * 0.0092 * 1.15, "+")
+
+for (iteration in 1:200) {
+  delta_x <- outer(node_layout[, 1], node_layout[, 1], "-")
+  delta_y <- outer(node_layout[, 2], node_layout[, 2], "-")
+
+  normalized_distance <- sqrt((delta_x / ellipse_semi_axis_x)^2 +
+                              (delta_y / ellipse_semi_axis_y)^2)
+  diag(normalized_distance) <- Inf
+  if (all(normalized_distance >= 1)) break
+
+  repulsion_strength <- pmax(0, 1 - normalized_distance) / normalized_distance
+  node_layout <- node_layout + 0.5 * cbind(rowSums(delta_x * repulsion_strength),
+                                           rowSums(delta_y * repulsion_strength))
+}
+
+draw_markov_blanket_network <- function() {
+  qgraph(
+    adjacency_matrix,
+    layout = node_layout, aspect = FALSE, rescale = TRUE,
+    shape = "ellipse", vsize = node_width, vsize2 = node_height,
+    color = node_fill_colors[node_role], borders = TRUE,
+    border.color = node_border_colors[node_role],
+    border.width = c(target = 3, blanket = 1.5, outside = 0.8)[node_role],
+    labels = node_labels, label.scale = FALSE, label.cex = 0.85,
+    label.color = ifelse(node_role == "outside", "#666666", "black"),
+    directed = TRUE, arrows = TRUE, weighted = FALSE, asize = 2.5, fade = FALSE,
+    edge.color = ifelse(is_edge_inside_blanket, "#7F7F7F", "#C4C4C4"),
+    edge.width = ifelse(is_edge_inside_blanket, 1.4, 0.35),
+    normalize = FALSE, legend = FALSE, mar = c(1, 1, 1, 1)
+  )
+
+  legend(
+    "topright",
+    legend = c("Uzel konspiračního narativu", "Uzel v Markovském obalu", "Uzel mimo Markovské obaly"),
+    fill = node_fill_colors, border = node_border_colors, bty = "n", cex = 0.85
+  )
+}
+
+dir.create("merged", showWarnings = FALSE)
+svg("merged/MB_all_conspir_t0_A3.svg", width = 42 / 2.54, height = 29.7 / 2.54)
+draw_markov_blanket_network()
+dev.off()
+
+```
+
+### Markov blanket
+```{R}
+library(bnlearn)
+library(qgraph)
+
+
+vars_t0 <- grep("_t0$", bnlearn::nodes(dag_sem), value = TRUE)
+dag_t0 <- bnlearn::subgraph(dag_sem, nodes = vars_t0)
+
+targets <- c("conspir_a_t0", "conspir_b_t0", "conspir_c_t0", "conspir_d_t0")
+
+for(target in targets){
+  target_node <- target
+
+markov_blanket_nodes <- c(
+  target_node,
+  bnlearn::mb(dag_t0, node = target_node)
+)
+
+dag_mb <- bnlearn::subgraph(dag_t0, nodes = markov_blanket_nodes)
+
+adjacency_matrix <- bnlearn::amat(dag_mb)
+node_names <- rownames(adjacency_matrix)
+
+node_role <- ifelse(node_names == target_node, "target", "blanket")
+
+node_fill_colors   <- c(target = "#D6EAF8", blanket = "#FCF3CF")
+node_border_colors <- c(target = "#2471A3", blanket = "#B7950B")
+
+node_labels <- sub("_t0$", "", node_names)
+
+node_width <- pmax(8, nchar(node_labels) * 1.05) +
+  c(target = 1.5, blanket = 0)[node_role]
+
+node_height <- c(target = 5.5, blanket = 4.3)[node_role]
+
+dir.create("merged", showWarnings = FALSE)
+svg(filename = paste0("merged/MB_", target, ".svg"), width = 8, height = 3.5, bg = "white")
+
+qgraph(
+  adjacency_matrix,
+  layout = "spring", layoutScale = c(0.7, 0.7),
+  aspect = FALSE, rescale = TRUE,
+  shape = "ellipse", vsize = node_width, vsize2 = node_height,
+  color = node_fill_colors[node_role], borders = TRUE,
+  border.color = node_border_colors[node_role],
+  border.width = c(target = 3, blanket = 1.5, outside = 0.8)[node_role],
+  labels = node_labels, label.scale = FALSE, label.cex = 0.85,
+  label.color = ifelse(node_role == "outside", "#666666", "black"),
+  directed = TRUE, arrows = TRUE, weighted = FALSE, asize = 2.5, fade = FALSE,
+  edge.color = "#7F7F7F",
+  edge.width = 1.4,
+  normalize = FALSE, legend = FALSE, mar = c(1, 1, 1, 1)
+)
+
+legend(
+    "topleft",
+    legend = c("Uzel konspiračního narativu", "Uzel v Markovském obalu"),
+    fill = node_fill_colors, border = node_border_colors, bty = "n", cex = 0.85
+  )
+
+
+dev.off()
+}
+
+getwd()
+list.files("merged", pattern = "MB_.*\\.svg$", full.names = TRUE)
+
+```
+
+
+## 10 fold stability validation
+```{R}
+set.seed(123)
+
+df_model <- dataset_t1_t2_t3 %>%
+    mutate(across(everything(), as.factor))
+  
+  vars_t0 <- grep("_t0$", names(df_model), value = TRUE)
+  vars_t1 <- grep("_t1$", names(df_model), value = TRUE)
+  vars_t2 <- grep("_t2$", names(df_model), value = TRUE)
+  
+
+  bl_time <- tiers2blacklist(list(vars_t0,vars_t1 ))
+  bl_time2 <- tiers2blacklist(list(vars_t0,vars_t2 ))
+  bl_time3 <- tiers2blacklist(list(vars_t1,vars_t2))
+  bl_time4 <- tiers2blacklist(list(vars_t2,vars_t0))
+  
+  bl_t1 <- set2blacklist(vars_t1)
+  bl_t2 <- set2blacklist(vars_t2)
+
+  blacklist <- rbind(bl_time,bl_time2, bl_time3,bl_time4, bl_t1, bl_t2)
+  
+  blacklist <- unique(blacklist)
+
+# 10 fold sampling
+fold_id <- sample(
+  rep(1:10, length.out = nrow(df_model))
+)
+
+
+shd_values <- numeric(10)
+n_arcs_fold <- numeric(10)
+
+dag_folds <- vector("list", 10)
+
+alphas <- c(0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1)
+
+if (!exists("all_results")) all_results <- list()
+
+for(alpha in alphas) {
+  
+  key <- as.character(alpha)
+
+  if (key %in% names(all_results)) {
+    message("Alpha = ", key, " už spočítáno, přeskakuji.")
+    next
+  }
+  
+  message(paste0("Processing reference network for Alpha = ", alpha))
+  
+  library(bnlearn)
+  
+  start_time <- Sys.time()
+  
+  set.seed(123)
+  
+  dag_sem_stabilita <- structural.em(
+    x = df_model,
+    maximize = "hc",
+    maximize.args = list(
+      blacklist = blacklist,
+      score = "bic",
+      k = alpha * log(nrow(df_model)) / 2
+    ),
+    fit = "bayes",
+    impute = "bayes-lw",
+    max.iter = 5,
+    return.all = FALSE,
+    debug = FALSE
+  )
+  
+  n_arcs_full <- nrow(arcs(dag_sem_stabilita))
+
+print(Sys.time() - start_time)
+  
+  for (i in 1:10) {
+    
+     message(paste0("Alpha = ", alpha, " | Starting using fold ", i))
+    
+    start_time <- Sys.time()
+  
+    train_data <- df_model[
+      fold_id != i,
+      ,
+      drop = FALSE
+    ]
+  
+  dag_fold <- structural.em(
+    x = train_data,
+    maximize = "hc",
+    maximize.args = list(
+      blacklist = blacklist,
+      score = "bic",
+      k = alpha  * log(nrow(train_data)) / 2
+    ),
+    fit = "bayes",
+    impute = "bayes-lw",
+    max.iter = 5,
+    return.all = TRUE,
+    debug = FALSE
+  )
+  
+
+    dag_folds[[i]] <- dag_fold
+    shd_values[i] <- shd(dag_fold$dag, dag_sem_stabilita, wlbl = FALSE,  cpdag = TRUE)
+    n_arcs_fold[i] <- nrow(arcs(dag_fold$dag))
+    print(Sys.time() - start_time)
+  }
+  
+  
+  results <- data.frame(
+    alpha = alpha,
+    vynechany_fold = 1:10,
+    SHD = shd_values,
+    hrany = n_arcs_fold,
+    relative_SHD = shd_values / n_arcs_full
+  )
+  
+  all_results[[key]] <- results
+  
+  message(paste0("Alpha = ", alpha))
+  print(results)
+  
+  cat("\nPočet hran referenčního grafu:", n_arcs_full, "\n")
+  cat("Průměrný počet hran napříč foldy:", mean(results$hrany), "\n")
+  cat("Mean relative SHD:", mean(results$relative_SHD), "\n\n")
+}
+
+
+summary_df <- do.call(rbind, all_results)
+
+mean(summary_df[summary_df$alpha == 0.7, ]$relative_SHD)
+
+```
+
+## Visualization of stationarity
+```{R}
+
+alpha_values <- sort(unique(summary_df$alpha))
+mean_SHD <- sapply(alpha_values, function(a) {
+  mean(summary_df[summary_df$alpha == a, ]$relative_SHD, na.rm = TRUE)
+})
+
+
+plot_df <- data.frame(alpha = alpha_values, mean_SHD = mean_SHD)
+
+ggplot(plot_df, aes(x = alpha, y = mean_SHD)) +
+  geom_line(color = "#2B5C8F",
+    linewidth = 1
+  ) +
+  geom_point(
+    color = "#B83B3B",
+    size = 2.8
+  ) +
+ geom_text(
+  aes(
+    label = sprintf("%.1f %%", mean_SHD * 100),
+    vjust = ifelse(alpha %in% c(0.5, 0.8), -2.2, -1.4),
+    hjust = ifelse(alpha == 0.7, -0.1, 0.3)
+  ),
+  color = "#1A1A1A",
+  size = 3.2,
+  fontface = "bold"
+) +
+  labs(x = expression(alpha)) +
+  scale_y_continuous(
+    name = "Průměrná proměnlivost struktury sítě",
+    labels = function(x) paste0(round(x * 100), " %"),
+    expand = expansion(mult = c(0.08, 0.18))
+  ) +
+  theme_classic(base_size = 11) +
+  theme(
+    axis.line.x = element_line(color = "#404040", linewidth = 0.4),
+    axis.line.y = element_blank(),
+    axis.ticks.y = element_blank(),
+    panel.grid.major.y = element_line(color = "#E5E5E5", linewidth = 0.4),
+    axis.text = element_text(color = "#202020")
+  )
+
+
+ggsave(filename = "merged/stabilita_site_alpha.png", width = 8,  height = 3.5,  units = "in",  dpi = 300,  bg = "white")
+```
+
+
+### 10-fold structure learning for alpha = 0.7
+```{R}
+
+set.seed(123)
+
+ df_model <- dataset_t1_t2_t3 %>%
+    mutate(across(everything(), as.factor))
+  
+  vars_t0 <- grep("_t0$", names(df_model), value = TRUE)
+  vars_t1 <- grep("_t1$", names(df_model), value = TRUE)
+  vars_t2 <- grep("_t2$", names(df_model), value = TRUE)
+  
+  bl_time <- tiers2blacklist(list(vars_t0,vars_t1 ) )
+  bl_time2 <- tiers2blacklist(list(vars_t0,vars_t2 ))
+  bl_time3 <- tiers2blacklist(list(vars_t1,vars_t2))
+  bl_time4 <- tiers2blacklist(list(vars_t2,vars_t0))
+
+  bl_t1 <- set2blacklist(vars_t1)
+  bl_t2 <- set2blacklist(vars_t2)
+  
+  blacklist <- rbind(bl_time,bl_time2, bl_time3,bl_time4, bl_t1, bl_t2)
+  blacklist <- unique(blacklist)
+
+#10 fold
+fold_id <- sample(
+  rep(1:10, length.out = nrow(df_model))
+)
+
+shd_values <- numeric(10)
+n_arcs_fold <- numeric(10)
+dag_folds_alpha0.7 <- vector("list", 10)
+alpha <- 0.7
+  
+message(paste0("Processing reference network for Alpha = ", alpha))
+  
+  for (i in 1:10) {
+    
+ message(paste0("Alpha = ", alpha, " | Starting using fold ", i))
+    
+    start_time <- Sys.time()
+  
+    # Vynechání i-tého foldu
+    train_data <- df_model[
+      fold_id != i,
+      ,
+      drop = FALSE
+    ]
+  
+  dag_fold <- structural.em(
+    x = train_data,
+    maximize = "hc",
+    maximize.args = list(
+      blacklist = blacklist,
+      score = "bic",
+      k = alpha  * log(nrow(train_data)) / 2
+    ),
+    fit = "bayes",
+    impute = "bayes-lw",
+    max.iter = 5,
+    return.all = TRUE,
+    debug = FALSE
+  )
+  
+    # Uložení grafu
+    dag_folds_alpha0.7[[i]] <- dag_fold
+}
+
+summary(dag_folds_alpha0.7)
+
+```
+
+## Visualization - 10 fold validation
+```{R}
+
+fold_edges <- bind_rows(
+  lapply(seq_along(dag_folds_alpha0.7), function(i) {
+
+    arcs_df <- as.data.frame(
+      bnlearn::arcs(dag_folds_alpha0.7[[i]]$dag)
+    )
+
+    arcs_df$fold <- i
+
+    arcs_df
+  })
+)
+
+edge_frequency <- fold_edges %>%
+  group_by(from, to) %>%
+  summarise(
+    count = n_distinct(fold),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    frequency = count / length(dag_folds_alpha0.7)
+  ) %>%
+  arrange(desc(frequency))
+
+print(edge_frequency)
+
+ig_012 <- igraph::igraph.from.graphNEL(
+  bnlearn::as.graphNEL(dag_sem)
+)
+
+
+edges_012 <- igraph::as_data_frame(
+  ig_012,
+  what = "edges"
+)[, c("from", "to"), drop = FALSE]
+
+
+edges_all <- unique(edges_012)
+
+nodes_all <- data.frame(
+  name = igraph::V(ig_012)$name,
+  stringsAsFactors = FALSE
+)
+
+ig_full <- igraph::graph_from_data_frame(
+  d = edges_all,
+  directed = TRUE,
+  vertices = nodes_all
+)
+
+
+node_names <- igraph::V(ig_full)$name
+
+stopifnot(
+  all(grepl("_t[0-2]$", node_names)),
+  !anyDuplicated(node_names)
+)
+
+
+base_names <- sub(
+  "_t[0-2]$",
+  "",
+  node_names
+)
+
+
+time_index <- as.integer(
+  sub(".*_t([0-2])$", "\\1", node_names)
+)
+
+cat("\nPočet uzlů podle času:\n")
+print(table(time_index))
+
+cat("\nCelkový počet uzlů:",
+    igraph::vcount(ig_full), "\n")
+
+cat("Celkový počet hran:",
+    igraph::ecount(ig_full), "\n")
+
+stopifnot(
+  all(0:2 %in% time_index)
+)
+
+edge_check <- igraph::as_data_frame(
+  ig_full,
+  what = "edges"
+)[, c("from", "to"), drop = FALSE]
+
+edge_check$from_time <- as.integer(
+  sub(".*_t([0-2])$", "\\1", edge_check$from)
+)
+
+edge_check$to_time <- as.integer(
+  sub(".*_t([0-2])$", "\\1", edge_check$to)
+)
+
+
+invalid_edges <- edge_check[
+  !(edge_check$to_time == edge_check$from_time |
+      edge_check$to_time == edge_check$from_time + 1),
+  ,
+  drop = FALSE
+]
+
+if (nrow(invalid_edges) > 0) {
+
+  warning(
+    "Některé hrany neodpovídají povoleným časovým přechodům."
+  )
+
+  print(invalid_edges)
+}
+
+
+base_order <- sort(unique(base_names))
+
+
+column_spacing <- 650
+row_spacing <- 65
+arc_roundness <- 0.35
+
+x <- time_index * column_spacing
+
+y <- -match(
+  base_names,
+  rev(base_order)
+) * row_spacing
+
+
+nodes <- data.frame(
+  id = node_names,
+  label = base_names,
+  title = node_names,
+  base_name = base_names,
+  time = time_index,
+  x = x,
+  y = y,
+  stringsAsFactors = FALSE
+)
+
+
+nodes$fixed <- TRUE
+
+stopifnot(
+  nrow(nodes) == igraph::vcount(ig_full),
+  !anyNA(nodes$x),
+  !anyNA(nodes$y),
+  !anyDuplicated(nodes$id)
+)
+
+edges <- igraph::as_data_frame(
+  ig_full,
+  what = "edges"
+)[, c("from", "to"), drop = FALSE]
+
+edges <- edges %>%
+  left_join(
+    edge_frequency,
+    by = c("from", "to")
+  ) %>%
+  mutate(
+    count = coalesce(count, 0L),
+    frequency = coalesce(frequency, 0),
+
+
+    width = 1 + 0.5 * count,
+
+
+    title = paste0(
+      "Hrana: ", from, " → ", to,
+      "<br>Výskyt: ", count, "/", length(dag_folds_alpha0.7),
+      "<br>Stabilita: ", round(frequency * 100), "%"
+    )
+  )
+
+edges$id <- seq_len(nrow(edges))
+
+edges$arrows <- "to"
+
+
+edges$from_time <- as.integer(
+  sub(".*_t([0-2])$", "\\1", edges$from)
+)
+
+
+edges$to_time <- as.integer(
+  sub(".*_t([0-2])$", "\\1", edges$to)
+)
+
+
+edges$same_time <- (
+  edges$from_time == edges$to_time
+)
+
+edges$from_y <- nodes$y[
+  match(edges$from, nodes$id)
+]
+
+edges$to_y <- nodes$y[
+  match(edges$to, nodes$id)
+]
+
+edges$smooth <- lapply(
+  seq_len(nrow(edges)),
+  function(i) {
+
+    if (edges$same_time[i]) {
+
+      direction <- if (
+        edges$from_y[i] < edges$to_y[i]
+      ) {
+        "curvedCCW"
+      } else {
+         "curvedCW"
+      }
+
+      list(
+        enabled = TRUE,
+        type = direction,
+        roundness = 0.35
+      )
+
+    } else {
+
+      list(
+        enabled = FALSE
+      )
+
+    }
+  }
+)
+
+
+edges$from_y <- NULL
+edges$to_y <- NULL
+edges$from_time <- NULL
+edges$to_time <- NULL
+edges$same_time <- NULL
+
+
+
+js_select <- "
+
+function(params) {
+
+  if (!params.nodes || params.nodes.length === 0) {
+    return;
+  }
+
+  var network = this;
+
+  var selectedNode = params.nodes[0];
+ 
+  var baseName = selectedNode.replace(/_t[0-2]$/, '');
+
+  var allNodes = network.body.data.nodes.get();
+
+  var relatedIds = allNodes
+    .filter(function(node) {
+
+      var currentBase =
+        node.id.replace(/_t[0-2]$/, '');
+
+      return currentBase === baseName;
+
+    })
+    .map(function(node) {
+      return node.id;
+    });
+
+
+  var nodeUpdates = allNodes.map(function(node) {
+
+    var isRelated = relatedIds.includes(node.id);
+
+    return {
+
+      id: node.id,
+
+      color: {
+
+        background: isRelated
+          ? '#D6EAF8'
+          : '#FFFFFF',
+
+        border: isRelated
+          ? '#2471A3'
+          : '#FFFFFF',
+
+        highlight: {
+          background: '#D6EAF8',
+          border: '#2471A3'
+        }
+
+      },
+
+      font: {
+
+        color: isRelated
+          ? '#0066CC'
+          : '#999999',
+
+        size: 18,
+
+        bold: isRelated
+
+      }
+
+    };
+
+  });
+
+  network.body.data.nodes.update(nodeUpdates);
+
+
+  var allEdges = network.body.data.edges.get();
+
+  var edgeUpdates = allEdges.map(function(edge) {
+
+    var fromRelated =
+      relatedIds.includes(edge.from);
+
+    var toRelated =
+      relatedIds.includes(edge.to);
+
+    var color = '#EEEEEE';
+
+    var width = edge.width;
+
+
+    if (fromRelated && toRelated) {
+
+      color = '#0066CC';
+
+    }
+
+
+    else if (toRelated) {
+
+      color = '#239B56';
+
+    }
+
+
+    else if (fromRelated) {
+
+      color = '#E67E22';
+
+    }
+
+    return {
+
+      id: edge.id,
+
+      color: {
+        color: color,
+        highlight: color,
+        inherit: false
+      },
+
+      width: width
+
+    };
+
+  });
+
+  network.body.data.edges.update(edgeUpdates);
+
+}
+
+"
+
+
+js_deselect <- "
+
+function(params) {
+
+  var network = this;
+
+  var nodeUpdates = network.body.data.nodes.get()
+    .map(function(node) {
+
+      return {
+
+        id: node.id,
+
+        color: {
+
+          background: '#FFFFFF',
+
+          border: '#FFFFFF',
+
+          highlight: {
+            background: '#D6EAF8',
+            border: '#2471A3'
+          }
+
+        },
+
+        font: {
+
+          color: '#000000',
+          size: 18,
+          bold: false
+
+        }
+
+      };
+
+    });
+
+  network.body.data.nodes.update(nodeUpdates);
+
+
+  var edgeUpdates = network.body.data.edges.get()
+    .map(function(edge) {
+
+      return {
+        id: edge.id,
+
+        color: {
+          color: '#AAAAAA',
+          highlight: '#0066CC',
+          inherit: false
+        },
+        width: edge.width
+      };
+    });
+
+  network.body.data.edges.update(edgeUpdates);
+
+}
+
+"
+
+p_interactive <- visNetwork(
+  nodes,
+  edges,
+  width = "100%",
+  height = "950px",
+  main = "Dynamická bayesovská síť alpha 0.7"
+) %>%
+
+  visNodes(
+
+    shape = "box",
+    borderWidth = 0,
+
+    color = list(
+      background = "#FFFFFF",
+      border = "#FFFFFF",
+      highlight = list(background = "#D6EAF8", border = "#2471A3")
+    ),
+
+    font = list(size = 18,color = "#000000"),
+    margin = list(top = 5,right = 20, bottom = 5, left = 20),
+    shapeProperties = list(borderRadius = 0)
+
+  ) %>%
+
+visEdges(
+  arrows = list(
+    to = list(
+      enabled = TRUE,
+      scaleFactor = 0.5
+    )
+  ),
+
+  color = list(
+    color = "#AAAAAA",
+    highlight = "#0066CC",
+    inherit = FALSE
+  ),
+
+  smooth = FALSE
+
+  ) %>%
+
+  visPhysics(
+    enabled = FALSE
+  ) %>%
+
+  visInteraction(
+    dragNodes = FALSE,
+    dragView = TRUE,
+    zoomView = TRUE,
+    navigationButtons = FALSE,
+    multiselect = FALSE
+  ) %>%
+
+
+  visOptions(
+    nodesIdSelection = FALSE
+  ) %>%
+
+
+  visEvents(
+    selectNode = js_select,
+    deselectNode = js_deselect
+  )
+
+
+dir.create( "merged",  showWarnings = FALSE,  recursive = TRUE)
+visSave(p_interactive,file = paste0("merged/","bayesovska_sit_interaktivni_10Fold","(aplha_0.7).html"),  selfcontained = TRUE)
+```
+
+
+## Static 10 fold vizualization
+```{R}
+library(bnlearn)
+library(qgraph)
+
+target_bases <- c("conspir_a", "conspir_b", "conspir_c", "conspir_d")
+time_points  <- 0:2
+
+cm_per_column <- 5
+cm_per_row    <- 1.5
+
+
+narrative_border <- c(
+  conspir_a = "#2B5C8F",
+  conspir_b = "#E69567",
+  conspir_c = "#6BAED6",
+  conspir_d = "#B7950B"
+)
+
+
+lighten <- function(color, amount = 0.75) {
+  rgb_values <- col2rgb(color) / 255
+  mixed <- rgb_values + (1 - rgb_values) * amount
+  rgb(mixed[1, ], mixed[2, ], mixed[3, ])
+}
+
+narrative_fill <- setNames(lighten(narrative_border), names(narrative_border))
+
+
+other_fill   <- "#F7F7F7"
+other_border <- "#C7D1D9"
+neutral_edge <- "#C7D1D9"
+
+
+all_nodes <- bnlearn::nodes(dag_sem)
+
+targets <- intersect(
+  as.vector(outer(target_bases, paste0("_t", time_points), paste0)),
+  all_nodes
+)
+stopifnot(length(targets) > 0)
+
+arcs_df  <- as.data.frame(bnlearn::arcs(dag_sem))
+parents  <- arcs_df$from[arcs_df$to %in% targets]
+children <- arcs_df$to[arcs_df$from %in% targets]
+
+selected_nodes <- intersect(unique(c(targets, parents, children)), all_nodes)
+
+adj <- bnlearn::amat(dag_sem)[selected_nodes, selected_nodes, drop = FALSE]
+
+nodes_t0 <- grep("_t0$", rownames(adj), value = TRUE)
+adj[nodes_t0, nodes_t0] <- 0
+
+degree <- rowSums(adj != 0) + colSums(adj != 0)
+adj    <- adj[degree > 0, degree > 0, drop = FALSE]
+
+node_names <- rownames(adj)
+base_names <- sub("_t[0-9]+$", "", node_names)
+time_index <- as.integer(sub(".*_t([0-9]+)$", "\\1", node_names))
+stopifnot(!anyNA(time_index))
+
+present_bases   <- sort(unique(base_names))
+present_targets <- intersect(target_bases, present_bases)
+other_bases     <- setdiff(present_bases, present_targets)
+half <- floor(length(other_bases) / 2)
+
+row_order <- c(
+  head(other_bases, half),
+  present_targets,
+  tail(other_bases, length(other_bases) - half)
+)
+
+n_rows <- length(row_order)
+n_cols <- length(unique(time_index))
+
+node_layout <- cbind(
+  x = time_index - min(time_index),
+  y = -match(base_names, row_order)
+)
+rownames(node_layout) <- node_names
+
+is_target <- base_names %in% target_bases
+
+node_fill   <- ifelse(is_target, narrative_fill[base_names],   other_fill)
+node_border <- ifelse(is_target, narrative_border[base_names], other_border)
+
+node_width  <- rep(max(nchar(base_names)) * 0.9, length(base_names))
+node_height <- rep(3.8, length(base_names))
+
+
+node_border_width <- ifelse(is_target, 3, 0.8)
+
+edge_idx  <- which(adj != 0, arr.ind = TRUE)
+from_base <- base_names[edge_idx[, "row"]]
+to_base   <- base_names[edge_idx[, "col"]]
+
+edge_narrative <- ifelse(from_base %in% target_bases, from_base,
+                  ifelse(to_base   %in% target_bases, to_base, NA))
+
+edge_color <- ifelse(
+  is.na(edge_narrative), neutral_edge,
+  narrative_border[as.character(edge_narrative)]
+)
+
+draw_network <- function() {
+  qgraph(
+    adj,
+    layout = node_layout, rescale = TRUE, aspect = FALSE,
+    directed = TRUE, weighted = FALSE, fade = FALSE,
+    normalize = FALSE, legend = FALSE, mar = c(1, 2, 2, 2),
+
+    shape = "ellipse", vsize = node_width, vsize2 = node_height,
+    color = node_fill, border.color = node_border,
+    border.width = node_border_width,
+
+    labels = base_names, label.scale = FALSE, label.cex = 0.7,
+    label.color = ifelse(is_target, "black", "#555555"),
+
+
+    edge.color = edge_color, edge.width = 1.6, asize = 2.2
+  )
+
+  text(x = seq(-1, 1, length.out = n_cols), y = 1.15,
+       labels = paste0("t", sort(unique(time_index))), font = 2)
+}
+
+
+
+dir.create("merged", showWarnings = FALSE, recursive = TRUE)
+
+svg(
+  "merged/conspiracy_tripartite.svg",
+  width  = n_cols * cm_per_column / 2.54,
+  height = (n_rows * cm_per_row + 0.5) / 2.54 
+)
+draw_network()
+dev.off()
+
+cat("Uzly:", nrow(adj), " Hrany:", sum(adj != 0), "\n")
+
+```
+
+## Static 10 fold vizualization - single conspirations
+```{R}
+library(bnlearn)
+library(qgraph)
+
+
+target_bases <- c("conspir_a")
+time_points  <- 0:2
+
+
+fig_width    <- 8      
+inch_per_row <- 0.7    
+fig_pad      <- 0.9    
+min_rows     <- 2      
+
+
+layout_scale <- c(0.75, 0.85)
+
+
+node_scale_w <- 1.0    
+node_scale_h <- 1.0   
+
+narrative_border <- c(
+  conspir_a = "#2B5C8F",
+  conspir_b = "#E69567",
+  conspir_c = "#6BAED6",
+  conspir_d = "#B7950B"
+)
+
+
+lighten <- function(color, amount = 0.75) {
+  rgb_values <- col2rgb(color) / 255
+  mixed <- rgb_values + (1 - rgb_values) * amount
+  rgb(mixed[1, ], mixed[2, ], mixed[3, ])
+}
+
+narrative_fill <- setNames(lighten(narrative_border), names(narrative_border))
+
+
+other_fill   <- "#F7F7F7"
+other_border <- "#C7D1D9"
+neutral_edge <- "#C7D1D9"
+
+
+all_nodes <- bnlearn::nodes(dag_sem)
+
+targets <- intersect(
+  as.vector(outer(target_bases, paste0("_t", time_points), paste0)),
+  all_nodes
+)
+stopifnot(length(targets) > 0)
+
+arcs_df  <- as.data.frame(bnlearn::arcs(dag_sem))
+parents  <- arcs_df$from[arcs_df$to %in% targets]
+children <- arcs_df$to[arcs_df$from %in% targets]
+
+selected_nodes <- intersect(unique(c(targets, parents, children)), all_nodes)
+
+adj <- bnlearn::amat(dag_sem)[selected_nodes, selected_nodes, drop = FALSE]
+
+nodes_t0 <- grep("_t0$", rownames(adj), value = TRUE)
+adj[nodes_t0, nodes_t0] <- 0
+
+degree <- rowSums(adj != 0) + colSums(adj != 0)
+adj    <- adj[degree > 0, degree > 0, drop = FALSE]
+
+node_names <- rownames(adj)
+base_names <- sub("_t[0-9]+$", "", node_names)
+time_index <- as.integer(sub(".*_t([0-9]+)$", "\\1", node_names))
+stopifnot(!anyNA(time_index))
+
+present_bases   <- sort(unique(base_names))
+present_targets <- intersect(target_bases, present_bases)
+other_bases     <- setdiff(present_bases, present_targets)
+half <- floor(length(other_bases) / 2)
+
+row_order <- c(
+  head(other_bases, half),
+  present_targets,
+  tail(other_bases, length(other_bases) - half)
+)
+
+n_rows <- length(row_order)
+n_cols <- length(unique(time_index))
+
+fig_height <- max(n_rows, min_rows) * inch_per_row + fig_pad
+
+node_layout <- cbind(
+  x = time_index - min(time_index),
+  y = -match(base_names, row_order)
+)
+rownames(node_layout) <- node_names
+
+is_target <- base_names %in% target_bases
+
+node_fill   <- ifelse(is_target, narrative_fill[base_names],   other_fill)
+node_border <- ifelse(is_target, narrative_border[base_names], other_border)
+
+
+node_width  <- (pmax(8, nchar(base_names) * 1.05) + ifelse(is_target, 1.5, 0)) *
+  node_scale_w
+node_height <- ifelse(is_target, 5.5, 4.3) * node_scale_h
+
+
+node_border_width <- ifelse(is_target, 3, 0.8)
+
+edge_idx  <- which(adj != 0, arr.ind = TRUE)
+from_base <- base_names[edge_idx[, "row"]]
+to_base   <- base_names[edge_idx[, "col"]]
+
+edge_narrative <- ifelse(from_base %in% target_bases, from_base,
+                  ifelse(to_base   %in% target_bases, to_base, NA))
+
+edge_color <- ifelse(
+  is.na(edge_narrative), neutral_edge,
+  narrative_border[as.character(edge_narrative)]
+)
+
+draw_network <- function() {
+  qgraph(
+    adj,
+    layout = node_layout, layoutScale = layout_scale,
+    rescale = TRUE, aspect = FALSE,
+    directed = TRUE, weighted = FALSE, fade = FALSE,
+    normalize = FALSE, legend = FALSE,
+    mar = c(1, 1, 3, 1),     
+
+
+    shape = "ellipse", vsize = node_width, vsize2 = node_height,
+    color = node_fill, border.color = node_border,
+    border.width = node_border_width,
+
+    labels = base_names, label.scale = FALSE, label.cex = 0.85,
+    label.color = ifelse(is_target, "black", "#555555"),
+
+    edge.color = edge_color, edge.width = 1.4, asize = 2.5
+  )
+
+  text(x = seq(-1, 1, length.out = n_cols) * layout_scale[1],
+       y = layout_scale[2] + 0.3,
+       labels = paste0("t", sort(unique(time_index))), font = 2)
+}
+
+
+dir.create("merged", showWarnings = FALSE, recursive = TRUE)
+
+svg(
+  "merged/conspiracy_tripartite_conspir_a.svg",
+  width = fig_width, height = fig_height, bg = "white"
+)
+
+tryCatch(
+  draw_network(),
+  finally = dev.off()
+)
+
+cat("Uzly:", nrow(adj), " Hrany:", sum(adj != 0),
+    " Řádky:", n_rows, " Výška:", round(fig_height, 2), "palce\n")
+```
+
+### Vizualizace 10 násobné validace
+```{R}
+library(ggplot2)
+library(scales)
+
+shd_values <- summary_df[
+  summary_df$alpha == 0.7,
+]$relative_SHD
+
+plot_df <- data.frame(
+  fold = seq_along(shd_values),
+  relative_SHD = shd_values
+)
+
+mean_SHD <- mean(shd_values)
+ggplot(plot_df, aes(x = fold, y = relative_SHD)) +
+  geom_point(
+    color = "#B83B3B",
+    size = 3
+  ) +
+  geom_text(
+    aes(label = sprintf("%.1f %%", relative_SHD * 100)),
+    vjust = -1.2,
+    size = 3.3,
+    fontface = "bold"
+  ) +
+  geom_hline(
+    yintercept = mean_SHD,
+    color = "#2B5C8F",
+    linetype = "dashed",
+    linewidth = 0.8
+  ) +
+  scale_x_continuous(
+    breaks = 1:10
+  ) +
+  scale_y_continuous(
+  breaks = sort(c(seq(0.20, 0.35, 0.05), mean_SHD)),
+  labels = label_percent(accuracy = 0.1),
+  limits = c(0.20, 0.36)
+) +
+  labs(
+    x = "Vynechaná skupina",
+    y = "Relativní SHD"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor = element_blank(),
+    panel.grid.major.y = element_line(
+      color = "#E5E5E5",
+      linewidth = 0.4
+    ),
+    axis.line.x = element_line(color = "#555555"),
+    axis.text = element_text(color = "black"),
+    axis.title = element_text(color = "black")
+  )
+
+ggsave(filename = "merged/stabilita_site_alpha0.7.png", width = 8,  height = 3.5,  units = "in",  dpi = 300,  bg = "white")
+```
+
+
+## Standard dynamic bayesanian network learning
+```{R}
+dag_sem
+
+fitted_bn <- bn.fit(dag_sem, data = df_model, method = "bayes", iss = 5)
+
+fitted_bn$conspir_a_t1$prob
+
+```
+
+## Dynamic bayesanian network learning with MLR and OLR
+### Functions
+```{R}
+options(scipen = 999)
+
+recalculate_cpt_ordinal <- function(target, dag, data) {
+  df_regres <- data
+  
+  parents <- bnlearn::parents(dag, target)
+  
+
+  if (length(parents) == 0) {
+  return(
+    prop.table(table(data[[target]]))
+  )
+  }
+  
+  variables_to_order = c(target, parents)
+  
+  for (item in variables_to_order) {
+    df_regres[[item]] <- ordered(df_regres[[item]])
+  }
+  
+
+  formula_regression <- reformulate(termlabels = parents,response = target)
+  model <- ordinal::clm(formula_regression, data = df_regres,  link = "logit",  na.action = na.omit)
+  
+  df <- df_regres[, parents, drop = FALSE]
+  variant_table <- expand.grid(lapply(df, levels))
+  
+  predictions <- predict(model, newdata = variant_table, type = "prob")$fit
+  
+  cpt <- array(
+    t(predictions),
+    dim = c(ncol(predictions), sapply(variant_table, nlevels)),
+    dimnames = c(setNames(list(colnames(predictions)), target), lapply(variant_table, levels))
+  )
+
+  return(cpt)
+
+}
+
+
+recalculate_cpt_multinominal <- function(target, dag, data) {
+  df_regres <- data
+  
+  parents <- bnlearn::parents(dag, target)
+  
+  if (length(parents) == 0) {
+  return(
+    prop.table(table(data[[target]]))
+  )
+  }
+  
+  variables_to_order = c(target, parents)
+  
+  for (item in variables_to_order) {
+    df_regres[[item]] <- factor(df_regres[[item]])
+  }
+  
+
+  formula_regression <- reformulate(termlabels = parents,response = target)
+
+  model <- nnet::multinom(formula_regression, data = df_regres, trace = FALSE, na.action = na.omit)
+  
+  df <- df_regres[, parents, drop = FALSE]
+  variant_table <- expand.grid(lapply(df, levels))
+  
+  predictions <- predict(model, newdata = variant_table, type = "probs")
+  
+  cpt <- array(
+    t(predictions),
+    dim = c(ncol(predictions), sapply(variant_table, nlevels)),
+    dimnames = c(setNames(list(colnames(predictions)), target), lapply(variant_table, levels))
+  )
+
+  return(cpt)
+
+}
+```
+
+
+```{R}
+
+variables_nominal <- c("NUTS3_t0", "B33_t0", "B21_t0", "B12_t0", "aff_par_nesymp_t0",  "int_choice_t0",
+                       "NUTS3_t1", "B33_t1", "B21_t1", "B12_t1", "aff_par_nesymp_t1",  "int_choice_t1",
+                       "NUTS3_t2", "B33_t2", "B21_t2", "B12_t2", "aff_par_nesymp_t2",  "int_choice_t2")
+
+nominalVariables <- intersect(variables_nominal, names(df_model))
+ordinalVariables <- setdiff(names(df_model), nominalVariables)
+
+
+
+cpt_list <- list()
+
+for (ordinal in ordinalVariables){
+  cpt_list[[ordinal]] <- recalculate_cpt_ordinal(ordinal,dag_sem, df_model)
+}
+
+
+for (nominal in nominalVariables){
+  cpt_list[[nominal]] <- recalculate_cpt_multinominal(nominal,dag_sem, df_model)
+}
+
+
+```
+
+## CPT custom fit
+```{R}
+
+fitted_bn_custom <- bnlearn::custom.fit(
+  dag_sem,
+  dist = cpt_list
+)
+
+
+message("normal")
+fitted_bn$conspir_a_t0$prob
+
+
+```
+
+
+## Held-out log-likelyhood 10 fold validation
+```{R}
+set.seed(123)
+
+variables_nominal <- c("NUTS3_t0", "B33_t0", "B21_t0", "B12_t0", "aff_par_nesymp_t0",  "int_choice_t0",
+                       "NUTS3_t1", "B33_t1", "B21_t1", "B12_t1", "aff_par_nesymp_t1",  "int_choice_t1",
+                       "NUTS3_t2", "B33_t2", "B21_t2", "B12_t2", "aff_par_nesymp_t2",  "int_choice_t2")
+
+nominalVariables <- intersect(variables_nominal, names(df_model))
+ordinalVariables <- setdiff(names(df_model), nominalVariables)
+
+
+fold_id <- sample(
+  rep(1:10, length.out = nrow(df_model))
+)
+
+results_ll <- list()
+
+for (i in 1:10) {
+  
+  message("Starting using fold ", i)
+  
+  train_data <- df_model[fold_id != i, , drop = FALSE]
+  test_data  <- df_model[fold_id == i, , drop = FALSE]
+  
+  fitted_bayes <- bnlearn::bn.fit(dag_sem, data = train_data, method = "bayes", iss = 5)
+  
+  cpt_list <- list()
+  for (ordinal in ordinalVariables) {
+    cpt_list[[ordinal]] <- recalculate_cpt_ordinal(ordinal, dag_sem, train_data)
+  }
+  for (nominal in nominalVariables) {
+    cpt_list[[nominal]] <- recalculate_cpt_multinominal(nominal, dag_sem, train_data)
+  }
+  fitted_regression <- bnlearn::custom.fit(dag_sem, dist = cpt_list)
+  
+  models <- list(Bayes = fitted_bayes, Regrese = fitted_regression)
+
+  
+  for (method in names(models)) {
+
+     ll <- as.numeric(logLik(
+      models[[method]],
+      data = test_data,
+      na.rm = TRUE
+    ))
+
+    results_ll[[length(results_ll) + 1]] <- data.frame(
+      fold = i,
+      metoda = method,
+      loglik = ll,
+      loglik_per_obs = ll / nrow(test_data),
+      n_test = nrow(test_data)
+    )
+  }
+}
+
+
+ll_results <- bind_rows(results_ll)
+knitr::kable(ll_results)
+
+summary_ll <- ll_results %>%
+  group_by(metoda) %>%
+  summarise(
+    total_loglik = sum(loglik),
+    mean_loglik = sum(loglik) / sum(n_test),
+    sd_loglik = sd(loglik_per_obs),
+    min_loglik = min(loglik_per_obs),
+    max_loglik = max(loglik_per_obs),
+    .groups = "drop"
+  )
+knitr::kable(summary_ll)
+
+```
+
+### Visualization
+```{R}
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(scales)
+
+
+pairs_df <- ll_results %>%
+  select(fold, metoda, loglik) %>%
+  pivot_wider(
+    names_from = metoda,
+    values_from = loglik
+  )
+
+
+ggplot(ll_results, aes(x = fold, y = loglik)) +
+
+  geom_segment(
+    data = pairs_df,
+    aes(
+      x = fold,
+      xend = fold,
+      y = Bayes,
+      yend = Regrese
+    ),
+    color = "grey65",
+    linewidth = 0.8,
+    inherit.aes = FALSE
+  ) +
+
+  geom_point(
+    aes(color = metoda),
+    size = 3
+  ) +
+
+  geom_text(
+    aes(
+      label = sprintf("%.0f", loglik),
+      color = metoda,
+      vjust = ifelse(metoda == "Bayes", -1.2, 1.8)
+    ),
+    size = 3.2,
+    fontface = "bold",
+    show.legend = FALSE
+  ) +
+
+  scale_color_manual(
+    values = c(
+      "Bayes" = "#2B5C8F",
+      "Regrese" = "#B83B3B"
+    ),
+    breaks = c("Bayes", "Regrese"),
+    labels = c("Bayes", "MLR/OLR")
+  ) +
+
+  scale_x_continuous(
+    breaks = 1:10
+  ) +
+
+  scale_y_continuous(
+    labels = label_number(
+      accuracy = 1,
+      big.mark = " "
+    ),
+    expand = expansion(mult = c(0.12, 0.12))
+  ) +
+
+  labs(
+    x = "Vynechaná skupina",
+    y = "Celkový log-likelihood",
+    color = "Metoda"
+  ) +
+
+  theme_minimal(base_size = 12) +
+  theme(
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor = element_blank(),
+    panel.grid.major.y = element_line(
+      color = "#E5E5E5",
+      linewidth = 0.4
+    ),
+    axis.line.x = element_line(color = "#555555"),
+    axis.text = element_text(color = "black"),
+    axis.title = element_text(color = "black"),
+    legend.position = "bottom"
+  )
+
+
+ggsave(filename = "merged/logLikelyhood10fold.png", width = 8,  height = 3.5,  units = "in",  dpi = 300,  bg = "white")
+```
+
+
+
+## BIC
+### MLR/OLR
+```{R}
+set.seed(123)
+
+variables_nominal <- c("NUTS3_t0", "B33_t0", "B21_t0", "B12_t0", "aff_par_nesymp_t0",  "int_choice_t0",
+                       "NUTS3_t1", "B33_t1", "B21_t1", "B12_t1", "aff_par_nesymp_t1",  "int_choice_t1",
+                       "NUTS3_t2", "B33_t2", "B21_t2", "B12_t2", "aff_par_nesymp_t2",  "int_choice_t2")
+
+nominalVariables <- intersect(variables_nominal, names(df_model))
+ordinalVariables <- setdiff(names(df_model), nominalVariables)
+
+
+library(bnlearn)
+
+results <- data.frame()
+
+for (node in nodes(dag_sem)) {
+
+  rodice <- parents(dag_sem, node)
+  k <- nlevels(df_model[[node]])
+  N <- nrow(df_model)
+
+  LL <- as.numeric(logLik(
+    fitted_bn_custom,
+    data = df_model,
+    nodes = node,
+    na.rm = TRUE
+  ))
+
+  if (node %in% nominalVariables) {
+    C <- (k - 1) * (1 + sum(
+      sapply(rodice, function(x) nlevels(df_model[[x]]) - 1)
+    ))
+
+  } else {
+    C <- (k - 1) + length(rodice)
+  }
+
+  bic <- LL - (log(N) / 2) * C
+
+  results <- rbind(results, data.frame(
+    node = node,
+    LL = LL,
+    parameters = C,
+    BIC = bic
+  ))
+}
+
+sum(results$BIC)
+
+```
+
+### Standard method
+```{R}
+library(bnlearn)
+
+results_normal <- data.frame()
+
+for (node in nodes(dag_sem)) {
+
+  rodice <- parents(dag_sem, node)
+  k <- nlevels(df_model[[node]])
+  N <- nrow(df_model)
+
+  LL <- as.numeric(logLik(
+    fitted_bn,
+    data = df_model,
+    nodes = node,
+    na.rm = TRUE
+  ))
+
+  if (length(rodice) == 0) {
+  C <- k - 1
+} else {
+  C <- (k - 1) * prod(
+    sapply(rodice, function(x) nlevels(df_model[[x]]))
+  )
+}
+
+  bic <- LL - (log(N) / 2) * C
+
+  results_normal <- rbind(results_normal, data.frame(
+    node = node,
+    LL = LL,
+    parameters = C,
+    BIC = bic
+  ))
+}
+
+sum(results_normal$BIC)
+
+```
+
+### Visualization
+```{R}
+library(ggplot2)
+
+plot_df <- data.frame(
+  metoda = c("MLR/OLR", "Bayes"),
+  BIC = c(sum(results$BIC), sum(results_normal$BIC)
+  )
+)
+
+ggplot(plot_df, aes(x = metoda, y = BIC, fill = metoda)) +
+  geom_col(width = 0.55) +
+  geom_text(
+    aes(
+      y = BIC + 1000,
+      label = format(round(BIC, 0),
+                     big.mark = " ",
+                     scientific = FALSE)
+    ),
+    color = "white",
+    size = 4,
+    fontface = "bold"
+  ) +
+  scale_fill_manual(values = c("MLR/OLR" = "#B83B3B","Bayes" = "#2B5C8F")
+  ) +
+  scale_y_continuous(
+    breaks = seq(-300000, -260000, 10000),
+    labels = function(x) format(
+      x, big.mark = " ", scientific = FALSE
+    )
+  ) +
+  coord_cartesian(
+    ylim = c(-300000, -260000),
+    expand = FALSE
+  ) +
+  labs(
+    x = NULL,
+    y = "Hodnota BIC"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    legend.position = "none",
+    plot.title = element_text(
+      hjust = 0.5,
+      face = "bold"
+    ),
+    axis.text.x = element_text(size = 11),
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor = element_blank()
+  )
+
+ggsave(filename = "merged/hodnotyBIC.png", width = 8,  height = 3.5,  units = "in",  dpi = 300,  bg = "white")
+```
+
+
+## CMi calculation
+```{R}
+#fitted_bn - normálně fitnutá síť
+#fitted_bn_custom - custom fitnutá síť
+#dag_sem - naučená síť¨
+#df_model - data
+
+library(bnlearn)
+
+cmi_rodice <- function(bn, target, data, test = "mi") {
+
+  rodice <- bnlearn::parents(bn, target)
+  data_test <- na.omit(data[, c(target, rodice), drop = FALSE])
+  n <- nrow(data_test)
+
+  vysledky <- data.frame(
+  rodic    = rodice,
+  CMI = NA_real_)
+  
+  for (i in seq_along(rodice)) {
+    ostatni <- rodice[-i]
+  
+    t <- ci.test(
+      x    = rodice[i],
+      y    = target,
+      z    = if (length(ostatni)) ostatni else NULL,
+      data = data_test,
+      test = test
+    )
+  
+    vysledky$CMI[i] <- as.numeric(t$statistic) / (2 * n * log(2))
+  }
+  
+  vysledky <- vysledky[order(-vysledky$CMI), ]
+ rownames(vysledky) <- NULL
+vysledky
+}
+
+
+cmi_rodice(fitted_bn_custom,"conspir_a_t1", df_model)
+cmi_rodice(fitted_bn_custom,"conspir_a_t2", df_model)
+
+
+cmi_rodice(fitted_bn_custom,"conspir_b_t0", df_model)
+cmi_rodice(fitted_bn_custom,"conspir_b_t1", df_model)
+
+cmi_rodice(fitted_bn_custom,"conspir_c_t0", df_model)
+cmi_rodice(fitted_bn_custom,"conspir_c_t1", df_model)
+cmi_rodice(fitted_bn_custom,"conspir_c_t2", df_model)
+
+cmi_rodice(fitted_bn_custom,"conspir_d_t0", df_model)
+cmi_rodice(fitted_bn_custom,"conspir_d_t2", df_model)
+
+
+cmi_rodice(fitted_bn_custom,"t_VEK_6_t0", df_model)
+
+
+
+```
+
+## Mosaic plot visualizations
+```{R}
+
+library(bnlearn)
+library(gRain)
+library(ggmosaic2)
+library(ggplot2)
+library(ggfittext)
+
+mosaic_plot <- function(fitted_bn, uzel, popisky_target = NULL, popisky_R1 = NULL, popisky_R2 = NULL) {
+
+  rodice   <- bnlearn::parents(fitted_bn, uzel)
+  predci   <- bnlearn::ancestors(bn.net(fitted_bn), uzel)
+  uzly     <- unique(c(uzel, rodice, predci))
+  dag_mala <- bnlearn::subgraph(bn.net(fitted_bn), uzly)
+  tabulky  <- lapply(fitted_bn[uzly], function(x) x$prob)
+  fitted_mala <- custom.fit(dag_mala, dist = tabulky)
+
+  joint <- querygrain(as.grain(fitted_mala), nodes = c(uzel, rodice), type = "joint")
+
+  joint <- aperm(joint, match(c(uzel, rodice), names(dimnames(joint))))
+
+  df <- as.data.frame(as.table(joint), responseName = "prob")
+  names(df) <- c("A", paste0("R", seq_along(rodice)), "prob")
+
+  if (!is.null(popisky_target)) {
+    levels(df$A) <- popisky_target
+  }
+
+  if (!is.null(popisky_R1)) {
+    levels(df$R1) <- popisky_R1
+  }
+
+  if (length(rodice) == 2 && !is.null(popisky_R2)) {
+    levels(df$R2) <- popisky_R2
+  }
+
+  osa_x <- rlang::expr(product(R1))
+  osa_y <- if (length(rodice) > 1) rlang::expr(product(R2)) else NULL
+
+  if (length(rodice) == 2) {
+    plot <- ggplot(df) +
+      geom_mosaic(aes(x = product(R2, R1), fill = A, weight = prob)) +
+      scale_fill_manual(values = c("#E57373", "#E4BC45","#66BB85")) +
+      labs(x = rodice[1], y = rodice[2], fill = uzel) +
+      theme_minimal() +
+      theme(
+        legend.position = "top",
+        legend.direction = "horizontal",
+        legend.justification = "center"
+      ) +
+      guides(fill = guide_legend(nrow = 1, title.position = "left"))
+  } else {
+    plot <- ggplot(df) +
+      geom_mosaic(aes(x = product(R1), fill = A, weight = prob)) +
+      scale_fill_manual(values = c("#E57373", "#E4BC45","#66BB85")) +
+      labs(x = rodice[1], y = "", fill = uzel) +
+      theme_minimal() +
+      theme(
+        legend.position = "top",
+        legend.direction = "horizontal",
+        legend.justification = "center"
+      ) +
+      guides(fill = guide_legend(nrow = 1, title.position = "left"))
+  }
+
+  pd <- ggplot_build(plot)$data[[1]]
+
+  pd$x_center <- (pd$xmin + pd$xmax) / 2
+  pd$y_center <- (pd$ymin + pd$ymax) / 2
+
+  pd$col_pct <- round(pd$.n * 100, 1)
+
+  plot + ggfittext::geom_fit_text(
+    data = pd,
+    aes(
+      xmin = xmin,
+      xmax = xmax,
+      ymin = ymin,
+      ymax = ymax,
+      label = paste0(col_pct, "%")
+    ),
+    inherit.aes = FALSE,
+    color = "black",
+    fontface = "bold",
+    size = 11,
+    min.size = 4,
+    grow = FALSE,
+    reflow = FALSE,
+    outside = FALSE,
+    padding.x = grid::unit(0.5, "mm"),
+    padding.y = grid::unit(0.5, "mm")
+  )
+}
+```
+
+
+```{R, fig.width=12, fig.height=5.25, out.width="100%"}
+conspir_legend <- c("Souhlasí", "Tak napůl", "Nesouhlasí")
+fear_2_legend <- c("Nízká obava", "Obava", "Vysoká obava")
+econ_ret_legend <- c("Zlepšil", "Nezměnil", "Zhoršil")
+issue_pol_4_legend <- c("Umožnit pobyt", "Neutrální postoj", "Neumožnit pobyt")
+aff_par_5_legend <- c("Nízké sympatie", "Střední sympatie", "Silné sympatie")
+issue_aff_3_legend <- c("Nízké sympatie", "Střední sympatie", "Silné sympatie")
+issue_aff_4_legend <- c("Nízké sympatie", "Střední sympatie", "Silné sympatie")
+aff_par_9_legend <- c("Nízké sympatie", "Střední sympatie", "Silné sympatie")
+
+
+mosaic_plot(fitted_bn_custom, "conspir_a_t0",conspir_legend, fear_2_legend)
+ggsave(filename = "merged/mosaic/conspir_a_t0_custom.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn, "conspir_a_t0",conspir_legend, fear_2_legend)
+ggsave(filename = "merged/mosaic/conspir_a_t0.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn_custom, "conspir_a_t1",conspir_legend, econ_ret_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_a_t1_custom.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn, "conspir_a_t1",conspir_legend, econ_ret_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_a_t1.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn_custom, "conspir_a_t2",conspir_legend, issue_pol_4_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_a_t2_custom.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn, "conspir_a_t2",conspir_legend, issue_pol_4_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_a_t2.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+
+
+mosaic_plot(fitted_bn_custom, "conspir_b_t0",conspir_legend, aff_par_5_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_b_t0_custom.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn, "conspir_b_t0",conspir_legend, aff_par_5_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_b_t0.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn_custom, "conspir_b_t1",conspir_legend, conspir_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_b_t1_custom.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn, "conspir_b_t1",conspir_legend, conspir_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_b_t1.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn_custom, "conspir_b_t2",conspir_legend, conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_b_t2_custom.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn, "conspir_b_t2",conspir_legend, conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_b_t2.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+
+
+mosaic_plot(fitted_bn_custom, "conspir_c_t0",conspir_legend, issue_aff_3_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_c_t0_custom.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn, "conspir_c_t0",conspir_legend, issue_aff_3_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_c_t0.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn_custom, "conspir_c_t1",conspir_legend, issue_aff_4_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_c_t1_custom.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn, "conspir_c_t1",conspir_legend, issue_aff_4_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_c_t1.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn_custom, "conspir_c_t2",conspir_legend, issue_pol_4_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_c_t2_custom.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn, "conspir_c_t2",conspir_legend, issue_pol_4_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_c_t2.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+
+mosaic_plot(fitted_bn_custom, "conspir_d_t0",conspir_legend, issue_pol_4_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_d_t0_custom.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn, "conspir_d_t0",conspir_legend, issue_pol_4_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_d_t0.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn_custom, "conspir_d_t1",conspir_legend, conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_d_t1_custom.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn, "conspir_d_t1",conspir_legend, conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_d_t1.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn_custom, "conspir_d_t2",conspir_legend, aff_par_9_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_d_t2_custom.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+mosaic_plot(fitted_bn, "conspir_d_t2",conspir_legend, aff_par_9_legend,conspir_legend)
+ggsave(filename = "merged/mosaic/conspir_d_t2.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+```
+
+
+```{R}
+
+library(bnlearn)
+library(gRain)
+library(ggmosaic2)
+library(ggplot2)
+library(ggfittext)
+
+
+uzel <- "conspir_c_t2"
+
+rodice <- bnlearn::parents(fitted_bn_custom, uzel)
+predci <- bnlearn::ancestors(bn.net(fitted_bn_custom), uzel)
+uzly <- unique(c(uzel, rodice, predci))
+dag_mala <- bnlearn::subgraph(bn.net(fitted_bn_custom), uzly)
+tabulky <- lapply(fitted_bn_custom[uzly], function(x) x$prob)
+fitted_mala <- custom.fit(dag_mala, dist = tabulky)
+
+joint <- querygrain(
+  as.grain(fitted_mala),
+  nodes = c("conspir_c_t2", "issue_pol_4_t1"),
+  type = "joint"
+)
+
+conditional <- prop.table(
+  joint,
+  margin = match("issue_pol_4_t1", names(dimnames(joint)))
+)
+
+df <- as.data.frame(
+  as.table(conditional),
+  responseName = "prob"
+)
+
+levels(df$conspir_c_t2) <- c("Souhlasí", "Tak napůl", "Nesouhlasí")
+
+levels(df$issue_pol_4_t1) <- c("Umožnit pobyt", "Neutrální postoj", "Neumožnit pobyt")
+
+ggplot(df, aes(x = issue_pol_4_t1, y = prob, fill = conspir_c_t2
+ )) +
+  geom_col() +
+  geom_text(
+  aes(label = paste0(round(prob * 100, 1), "%")),
+  position = position_stack(vjust = 0.5),
+  fontface = "bold",
+  color = "black"
+  ) +
+  scale_fill_manual(
+    values = c("Souhlasí" = "#E57373", "Tak napůl" = "#E4BC45", "Nesouhlasí" = "#66BB85")
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent()
+  ) +
+  labs(x = "issue_pol_4_t1", y = "Podmíněná pravděpodobnost", fill =  "conspir_c_t2"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "top", legend.direction = "horizontal", legend.justification = "center"
+  ) +
+  guides(fill = guide_legend(nrow = 1, title.position = "left"))
+
+ggsave(filename = "merged/mosaic/regrese/issue_pol_4_t1.png", width = 8, height = 3.5, units = "in", dpi = 300, bg = "white")
+
+```
